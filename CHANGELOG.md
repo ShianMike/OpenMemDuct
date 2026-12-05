@@ -4,7 +4,7 @@
 
 Windows Authenticode publisher signing remains absent. Tauri updater signatures authenticate in-app updates separately and do not establish a verified Windows publisher identity.
 
-- Run automatic cleanup through the administrator helper approved by a manual cleanup, without requiring the dashboard itself to run as administrator. Pause automation in Preferences and avoid background administrator prompts if the approved helper exits.
+- Run automatic cleanup through the administrator helper approved by a manual cleanup, without requiring the dashboard itself to run as administrator. Automation pauses while Preferences is open — rechecked at dispatch under the settings lock — and never prompts in the background: when the approved helper exits, it waits for a new manual approval, and an attempt denied before dispatch reports permission denied and rearms its trigger. Dispatch reads the saved cleanup regions at the moment it runs.
 - Apply saved warning and danger levels to the tray icon colors as well as its tooltip, including when thresholds change without a change in the displayed percentage.
 - Record keyboard shortcuts when Windows supplies a key name without a physical key code.
 - Stop `npm test` and `npm run lint` from picking up the git-ignored `validation/` release-candidate copies, which caused spurious test failures and an eslint crash.

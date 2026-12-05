@@ -234,6 +234,12 @@ impl AutoCleaner {
             false
         }
     }
+
+    /// Restore a threshold trigger whose admitted attempt never dispatched,
+    /// such as an automatic run denied before it reached the helper session.
+    pub fn rearm(&mut self) {
+        self.threshold_latched = false;
+    }
 }
 
 #[cfg(test)]
@@ -272,6 +278,19 @@ mod tests {
             "{:?}",
             windows::core::GUID::new().unwrap()
         )));
+    }
+    #[test]
+    fn rearm_restores_a_threshold_trigger_consumed_by_a_denied_attempt() {
+        let p = Preferences {
+            auto_threshold_enabled: true,
+            ..Default::default()
+        };
+        let mut timer = AutoCleaner::default();
+        assert!(timer.due(&p, Some(90.0), 0, true));
+        assert!(!timer.due(&p, Some(90.0), 1000, true));
+        timer.rearm();
+        assert!(timer.due(&p, Some(90.0), 2000, true));
+        assert!(!timer.due(&p, Some(90.0), 3000, true));
     }
     #[test]
     fn automation_latches_rearms_and_respects_session_and_cooldown() {

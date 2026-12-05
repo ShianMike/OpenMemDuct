@@ -30,6 +30,8 @@ struct AppState {
     preferences: Mutex<Preferences>,
     settings_update: Mutex<()>,
     preferences_open: AtomicBool,
+    /// An admitted automatic attempt never dispatched; rearm its trigger.
+    automation_rearm: AtomicBool,
     settings_error: Mutex<Option<String>>,
     settings_path: PathBuf,
     cleanup: Mutex<cleanup::CleanupCoordinator>,
@@ -153,6 +155,17 @@ fn start_cleanup(
     cleanup::validate_regions(&regions, false)?;
     {
         let state = app.state::<AppState>();
+        // Hold the settings lock through admission so Preferences cannot open
+        // between the pause recheck and claiming the cleanup slot.
+        let _pause = if automatic {
+            Some(state.settings_update.lock().map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        if automatic && state.preferences_open.load(Ordering::Relaxed) {
+            state.automation_rearm.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
         let mut cleanup = state.cleanup.lock().map_err(|e| e.to_string())?;
         if state.installing_update.load(Ordering::SeqCst) {
             return Err("An update is being installed. OpenMemDuct will restart shortly.".into());
@@ -177,6 +190,10 @@ fn start_cleanup(
             cleanup.finish(report.clone());
             let _ = app.emit_to("main", "cleanup:state", &cleanup.state);
         };
+        if automatic && report.status == CleanupStatus::PermissionDenied {
+            // Denied before dispatch: no cleanup ran, so restore the trigger.
+            state.automation_rearm.store(true, Ordering::Relaxed);
+        }
         controls::notify(&app, &report);
     });
     Ok(())
@@ -382,6 +399,7 @@ pub fn run() {
                 preferences: Mutex::new(preferences),
                 settings_update: Mutex::new(()),
                 preferences_open: AtomicBool::new(false),
+                automation_rearm: AtomicBool::new(false),
                 settings_error: Mutex::new(settings_error),
                 settings_path: path,
                 cleanup: Mutex::new(cleanup::CleanupCoordinator::default()),
@@ -542,6 +560,9 @@ pub fn run() {
                         .lock()
                         .map(|c| !c.state.busy && c.state.cooldown_until_ms <= now_ms())
                         .unwrap_or(false);
+                    if state.automation_rearm.swap(false, Ordering::Relaxed) {
+                        automation.rearm();
+                    }
                     if automation.due(
                         &preferences,
                         usage,
@@ -552,15 +573,17 @@ pub fn run() {
                             && (elevated
                                 || state.helper_session.try_lock().is_ok_and(|s| s.is_ready())),
                     ) {
+                        // Read the saved regions at dispatch, like the tray path,
+                        // so a save landing after the monitor's poll is applied.
+                        let regions = state
+                            .preferences
+                            .lock()
+                            .map(|p| p.cleanup_regions.clone())
+                            .unwrap_or_default();
                         let result = windows::core::GUID::new()
                             .map_err(|e| e.to_string())
                             .and_then(|id| {
-                                start_cleanup(
-                                    handle.clone(),
-                                    preferences.cleanup_regions.clone(),
-                                    format!("{id:?}"),
-                                    true,
-                                )
+                                start_cleanup(handle.clone(), regions, format!("{id:?}"), true)
                             });
                         if let Err(error) = result {
                             report_control_error(&handle, error);
