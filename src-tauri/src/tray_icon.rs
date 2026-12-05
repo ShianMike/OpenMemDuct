@@ -1,5 +1,6 @@
 #![cfg(windows)]
 
+use crate::controls::MemoryLevel;
 use tauri::image::Image;
 use windows::{
     core::{w, Owned},
@@ -19,8 +20,16 @@ const TILE: [u8; 4] = [0x25, 0x32, 0x3e, 255];
 const TEXT: COLORREF = COLORREF(0x00ef_f4f5);
 
 /// Integer usage; the tooltip carries the percent unit so tray-size digits stay legible.
-pub fn icon(percent: Option<u8>) -> Result<Image<'static>, String> {
-    render(percent, 32)
+pub fn icon(percent: Option<u8>, level: MemoryLevel) -> Result<Image<'static>, String> {
+    render(percent, 32, level)
+}
+
+fn tile(level: MemoryLevel) -> [u8; 4] {
+    match level {
+        MemoryLevel::Normal => TILE,
+        MemoryLevel::Warning => [0x86, 0x61, 0x1e, 255],
+        MemoryLevel::Danger => [0xa0, 0x3c, 0x35, 255],
+    }
 }
 
 struct Surface {
@@ -114,7 +123,7 @@ impl Surface {
     }
 }
 
-fn render(percent: Option<u8>, size: u32) -> Result<Image<'static>, String> {
+fn render(percent: Option<u8>, size: u32, level: MemoryLevel) -> Result<Image<'static>, String> {
     if percent.is_some_and(|p| p > 100) || !(16..=32).contains(&size) {
         return Err("Tray icons require a percentage in 0..=100 and a size in 16..=32".into());
     }
@@ -126,6 +135,7 @@ fn render(percent: Option<u8>, size: u32) -> Result<Image<'static>, String> {
     let side = size as i32;
     let length = size as usize * size as usize * 4;
     let mut rgba = vec![0; length];
+    let tile = tile(level);
     unsafe {
         let mut surface = Surface::new()?;
         let info = BITMAPINFO {
@@ -156,7 +166,7 @@ fn render(percent: Option<u8>, size: u32) -> Result<Image<'static>, String> {
             .as_chunks_mut::<4>()
             .0
         {
-            pixel.copy_from_slice(&[TILE[2], TILE[1], TILE[0], 0]);
+            pixel.copy_from_slice(&[tile[2], tile[1], tile[0], 0]);
         }
         if SetBkMode(surface.dc, TRANSPARENT) == 0
             || SetTextColor(surface.dc, TEXT).0 == CLR_INVALID
@@ -193,13 +203,37 @@ mod tests {
     static GDI_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
+    fn saved_warning_levels_produce_distinct_tray_colors_without_changing_usage() {
+        let _guard = GDI_TEST.lock().unwrap();
+        let normal = icon(Some(70), MemoryLevel::Normal).unwrap();
+        let warning = icon(Some(70), MemoryLevel::Warning).unwrap();
+        let danger = icon(Some(70), MemoryLevel::Danger).unwrap();
+        for (image, level) in [
+            (&normal, MemoryLevel::Normal),
+            (&warning, MemoryLevel::Warning),
+            (&danger, MemoryLevel::Danger),
+        ] {
+            assert!(image.rgba().as_chunks::<4>().0.contains(&tile(level)));
+            assert!(image
+                .rgba()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[0] > 180 && p[3] == 255));
+        }
+        assert_ne!(normal.rgba(), warning.rgba());
+        assert_ne!(warning.rgba(), danger.rgba());
+        assert_ne!(normal.rgba(), danger.rgba());
+    }
+
+    #[test]
     fn renders_every_percentage_and_unknown_without_leaking_gdi_objects() {
         let _guard = GDI_TEST.lock().unwrap();
-        icon(Some(67)).unwrap();
+        icon(Some(67), MemoryLevel::Normal).unwrap();
         let before = unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) };
         for size in [16, 20, 24, 32] {
             for percent in (0..=100).map(Some).chain([None]) {
-                let image = render(percent, size).unwrap();
+                let image = render(percent, size, MemoryLevel::Normal).unwrap();
                 assert_eq!((image.width(), image.height()), (size, size));
                 let pixels = image.rgba();
                 assert_eq!(pixels.len(), size as usize * size as usize * 4);
@@ -226,7 +260,7 @@ mod tests {
                 "GDI handles grew from {before} to {after}"
             );
         }
-        assert_eq!(icon(None).unwrap().width(), 32);
+        assert_eq!(icon(None, MemoryLevel::Normal).unwrap().width(), 32);
     }
 
     #[test]
@@ -246,10 +280,10 @@ mod tests {
     #[test]
     fn rejects_out_of_contract_values_and_unbounded_sizes() {
         for percent in [101, 255] {
-            assert!(icon(Some(percent)).is_err());
+            assert!(icon(Some(percent), MemoryLevel::Normal).is_err());
         }
         for size in [0, 15, 33, u32::MAX] {
-            assert!(render(Some(67), size).is_err());
+            assert!(render(Some(67), size, MemoryLevel::Normal).is_err());
         }
     }
 
@@ -267,7 +301,7 @@ mod tests {
                 let name = percent
                     .map(|p| p.to_string())
                     .unwrap_or_else(|| "unknown".into());
-                let image = render(percent, size).unwrap();
+                let image = render(percent, size, MemoryLevel::Normal).unwrap();
                 std::fs::write(
                     directory.join(format!("tray-{name}-{size}.rgba")),
                     image.rgba(),

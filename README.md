@@ -52,7 +52,7 @@ Choose **Light**, **Dark**, or **System** under **Preferences → General → Ap
 
 To opt in to automatic updates, enable **Preferences → General → Install updates automatically**. OpenMemDuct checks GitHub Releases at startup and every six hours while enabled. Closing the dashboard keeps the cleanup approval session active; quitting OpenMemDuct ends it.
 
-Automatic cleanup and the global shortcut are off by default. Automatic cleanup runs only in an existing administrator session on a supported Windows build.
+Automatic cleanup and the global shortcut are off by default. On a supported Windows build, automatic cleanup uses the administrator helper approved by your first manual cleanup, or an app already running as administrator. It pauses while Preferences is open and waits for a new manual approval if the helper exits. The tray icon and tooltip follow the warning and danger levels saved in Preferences.
 
 Cleanup results report observed memory changes. Trimming caches can increase subsequent disk activity, and performance depends on the workload.
 

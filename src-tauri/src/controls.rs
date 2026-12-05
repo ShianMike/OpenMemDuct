@@ -4,6 +4,33 @@ use tauri::Manager;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Modifiers, Shortcut};
 use tauri_plugin_notification::NotificationExt;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryLevel {
+    Normal,
+    Warning,
+    Danger,
+}
+
+impl MemoryLevel {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "Normal",
+            Self::Warning => "Warning",
+            Self::Danger => "Danger",
+        }
+    }
+}
+
+pub fn memory_level(usage: f64, preferences: &Preferences) -> MemoryLevel {
+    if usage >= preferences.danger_percent as f64 {
+        MemoryLevel::Danger
+    } else if usage >= preferences.warning_percent as f64 {
+        MemoryLevel::Warning
+    } else {
+        MemoryLevel::Normal
+    }
+}
+
 pub fn shortcut_matches(p: &Preferences, shortcut: &Shortcut, editing: bool) -> bool {
     !editing && p.hotkey_enabled && parse_shortcut(&p.hotkey).is_ok_and(|key| key == *shortcut)
 }
@@ -212,6 +239,21 @@ impl AutoCleaner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tray_levels_follow_saved_thresholds_at_exact_boundaries() {
+        let mut p = Preferences::default();
+        assert_eq!(memory_level(69.99, &p), MemoryLevel::Normal);
+        assert_eq!(memory_level(70.0, &p), MemoryLevel::Warning);
+        assert_eq!(memory_level(89.99, &p), MemoryLevel::Warning);
+        assert_eq!(memory_level(90.0, &p), MemoryLevel::Danger);
+        p.warning_percent = 50;
+        p.danger_percent = 60;
+        assert_eq!(memory_level(60.0, &p), MemoryLevel::Danger);
+        p.danger_percent = 80;
+        assert_eq!(memory_level(60.0, &p), MemoryLevel::Warning);
+        p.warning_percent = 65;
+        assert_eq!(memory_level(60.0, &p), MemoryLevel::Normal);
+    }
     #[test]
     fn shortcut_needs_an_explicit_modifier() {
         let p = Preferences {

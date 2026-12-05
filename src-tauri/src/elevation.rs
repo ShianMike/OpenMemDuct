@@ -364,6 +364,18 @@ mod platform {
     }
 
     impl Session {
+        pub fn is_ready(&self) -> bool {
+            self.connected(false)
+        }
+
+        fn connected(&self, no_op: bool) -> bool {
+            self.connection.as_ref().is_some_and(|c| {
+                c.connected
+                    && c.no_op == no_op
+                    && unsafe { WaitForSingleObject(c.child.handle(), 0) } == WAIT_TIMEOUT
+            })
+        }
+
         fn launch(&mut self, no_op: bool) -> Result<(), (CleanupStatus, String)> {
             let prepare = || -> Result<(Handle, Vec<String>), String> {
                 let mut random = [0u8; 16];
@@ -404,6 +416,7 @@ mod platform {
             id: &str,
             regions: &[CleanupAction],
             no_op: bool,
+            allow_prompt: bool,
             on_unknown: impl Fn(CleanupReport),
         ) -> CleanupReport {
             let fallback = |status, message| cleanup::empty_report(id, regions, status, message);
@@ -422,6 +435,12 @@ mod platform {
                 return fallback(CleanupStatus::Failed, "Helper session mode differs".into());
             }
             if self.connection.is_none() {
+                if !allow_prompt && (no_op || !crate::controls::is_elevated()) {
+                    return fallback(
+                        CleanupStatus::PermissionDenied,
+                        "Approve a manual cleanup before automatic cleanup can run".into(),
+                    );
+                }
                 if let Err((status, e)) = self.launch(no_op) {
                     return fallback(status, e);
                 }
@@ -494,6 +513,16 @@ mod platform {
             return Err("Test mode is unavailable".into());
         }
         let mut session = Session::default();
+        let unapproved = session.request(
+            "aabbccdd-1122-3344-5566-778899001120",
+            &[CleanupAction::WorkingSet],
+            true,
+            false,
+            |_| {},
+        );
+        let approval_required = unapproved.status == CleanupStatus::PermissionDenied
+            && session.connection.is_none()
+            && !session.is_ready();
         let first = session.request(
             "aabbccdd-1122-3344-5566-778899001122",
             &[
@@ -507,8 +536,10 @@ mod platform {
                 CleanupAction::CombineMemory,
             ],
             true,
+            true,
             |_| {},
         );
+        let connected = session.connected(true) && !session.is_ready();
         let first_pid = session
             .connection
             .as_ref()
@@ -517,6 +548,7 @@ mod platform {
             "aabbccdd-1122-3344-5566-778899001123",
             &[CleanupAction::LowPriorityStandby, CleanupAction::WorkingSet],
             true,
+            false,
             |_| {},
         );
         let second_pid = session
@@ -529,7 +561,10 @@ mod platform {
             c.pipe.take();
             alive && (unsafe { WaitForSingleObject(c.child.handle(), 5000) }) == WAIT_OBJECT_0
         });
-        let passed = reused
+        let passed = approval_required
+            && connected
+            && !session.connected(true)
+            && reused
             && exited
             && first.status == CleanupStatus::Completed
             && second.status == CleanupStatus::Completed;
@@ -541,6 +576,8 @@ mod platform {
                 "helperPids": [first_pid, second_pid],
                 "helperReused": reused,
                 "helperExitedOnDisconnect": exited,
+                "automaticCleanupRequiresApproval": approval_required,
+                "connectedSessionRecognized": connected,
             }))
             .map_err(|e| e.to_string())?
         );

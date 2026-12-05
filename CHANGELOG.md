@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Run automatic cleanup through the administrator helper approved by a manual cleanup, without requiring the dashboard itself to run as administrator. Pause automation in Preferences and avoid background administrator prompts if the approved helper exits.
+- Apply saved warning and danger levels to the tray icon colors as well as its tooltip, including when thresholds change without a change in the displayed percentage.
+- Record keyboard shortcuts when Windows supplies a key name without a physical key code.
+
 ## 0.1.4 — 2026-10-30 (Asia/Manila)
 
 Windows Authenticode publisher signing remains absent. Tauri updater signatures authenticate in-app updates separately and do not establish a verified Windows publisher identity.
