@@ -216,6 +216,8 @@ impl AutoCleaner {
             self.configuration = Some(key);
             self.interval_started = now;
             self.threshold_latched = false;
+            // A rearm must not restore a clock from a superseded configuration.
+            self.admitted_interval = None;
         }
         if usage.is_some_and(|v| v <= p.auto_threshold_percent.saturating_sub(5) as f64) {
             self.threshold_latched = false;
@@ -316,6 +318,24 @@ mod tests {
         // A dispatched attempt keeps its interval consumed for a full period.
         assert!(!timer.due(&p, Some(50.0), 10_800_001, true));
         assert!(timer.due(&p, Some(50.0), 10_800_002, true));
+    }
+    #[test]
+    fn rearm_does_not_restore_a_clock_from_a_superseded_configuration() {
+        let mut p = Preferences {
+            auto_interval_enabled: true,
+            auto_interval_minutes: 90,
+            ..Default::default()
+        };
+        let mut timer = AutoCleaner::default();
+        assert!(!timer.due(&p, Some(50.0), 0, true));
+        assert!(timer.due(&p, Some(50.0), 5_400_000, true));
+        p.auto_interval_minutes = 60;
+        assert!(!timer.due(&p, Some(50.0), 5_400_001, true));
+        // The denied attempt belonged to the old configuration: its clock is
+        // gone, and the new interval measures from the settings change.
+        timer.rearm();
+        assert!(!timer.due(&p, Some(50.0), 5_400_002, true));
+        assert!(timer.due(&p, Some(50.0), 9_000_001, true));
     }
     #[test]
     fn automation_latches_rearms_and_respects_session_and_cooldown() {

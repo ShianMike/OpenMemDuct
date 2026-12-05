@@ -194,20 +194,21 @@ fn start_cleanup(
             }),
             Err(e) => cleanup::empty_report(&id, &regions, CleanupStatus::Failed, e.to_string()),
         };
+        let never_dispatched = automatic
+            && report.results.is_empty()
+            && report.error_code.as_deref() == Some(elevation::REQUEST_NOT_SENT);
+        if never_dispatched {
+            // Publish the retry signal while the cleanup slot is still held,
+            // before finish releases it: a newer attempt admitted after the
+            // slot frees cannot be rearmed by this attempt's stale signal,
+            // and the monitor consumes the flag before admitting anything.
+            state.automation_rearm.store(true, Ordering::Relaxed);
+        }
         if let Ok(mut cleanup) = state.cleanup.lock() {
             cleanup.state.reports.retain(|r| r.id != report.id);
             cleanup.finish(report.clone());
             let _ = app.emit_to("main", "cleanup:state", &cleanup.state);
         };
-        if automatic
-            && report.status == CleanupStatus::PermissionDenied
-            && report.results.is_empty()
-        {
-            // A pre-dispatch denial carries no per-region results, unlike a
-            // dispatched operation that failed for privilege reasons: no
-            // cleanup ran, so restore the trigger without a retry loop.
-            state.automation_rearm.store(true, Ordering::Relaxed);
-        }
         controls::notify(&app, &report);
     });
     Ok(())
