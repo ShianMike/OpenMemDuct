@@ -3,7 +3,15 @@ import tseslint from "typescript-eslint";
 import hooks from "eslint-plugin-react-hooks";
 
 export default tseslint.config(
-  { ignores: ["dist/**", "node_modules/**", "src-tauri/**"] },
+  {
+    ignores: [
+      "dist/**",
+      "node_modules/**",
+      "src-tauri/**",
+      // Release-validation source copies are snapshots, not lint targets.
+      "validation/**",
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

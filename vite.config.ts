@@ -10,5 +10,8 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     restoreMocks: true,
+    // The validation/ folder holds release-validation source copies with their
+    // own (possibly broken) node_modules; only the app's own sources are tested.
+    exclude: ["validation/**", "**/node_modules/**", "**/dist/**"],
   },
 });
