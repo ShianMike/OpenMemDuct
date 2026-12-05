@@ -200,6 +200,8 @@ fn notification_body(report: &CleanupReport) -> String {
 pub struct AutoCleaner {
     configuration: Option<(bool, u8, bool, u16)>,
     interval_started: u64,
+    /// Interval clock before the last admitted attempt, restored on rearm.
+    admitted_interval: Option<u64>,
     threshold_latched: bool,
 }
 impl AutoCleaner {
@@ -227,6 +229,7 @@ impl AutoCleaner {
         let interval = p.auto_interval_enabled
             && now.saturating_sub(self.interval_started) >= p.auto_interval_minutes as u64 * 60_000;
         if threshold || interval {
+            self.admitted_interval = Some(self.interval_started);
             self.threshold_latched = true;
             self.interval_started = now;
             true
@@ -235,10 +238,14 @@ impl AutoCleaner {
         }
     }
 
-    /// Restore a threshold trigger whose admitted attempt never dispatched,
-    /// such as an automatic run denied before it reached the helper session.
+    /// Restore a trigger whose admitted attempt never dispatched, such as an
+    /// automatic run denied before it reached the helper session: the threshold
+    /// latch clears and the interval clock returns to its pre-admission value.
     pub fn rearm(&mut self) {
         self.threshold_latched = false;
+        if let Some(started) = self.admitted_interval.take() {
+            self.interval_started = started;
+        }
     }
 }
 
@@ -291,6 +298,24 @@ mod tests {
         timer.rearm();
         assert!(timer.due(&p, Some(90.0), 2000, true));
         assert!(!timer.due(&p, Some(90.0), 3000, true));
+    }
+    #[test]
+    fn rearm_restores_interval_eligibility_for_a_never_dispatched_attempt() {
+        let p = Preferences {
+            auto_interval_enabled: true,
+            auto_interval_minutes: 90,
+            ..Default::default()
+        };
+        let mut timer = AutoCleaner::default();
+        assert!(!timer.due(&p, Some(50.0), 0, true));
+        assert!(timer.due(&p, Some(50.0), 5_400_000, true));
+        assert!(!timer.due(&p, Some(50.0), 5_400_001, true));
+        // The admitted attempt never dispatched: rearm restores eligibility.
+        timer.rearm();
+        assert!(timer.due(&p, Some(50.0), 5_400_002, true));
+        // A dispatched attempt keeps its interval consumed for a full period.
+        assert!(!timer.due(&p, Some(50.0), 10_800_001, true));
+        assert!(timer.due(&p, Some(50.0), 10_800_002, true));
     }
     #[test]
     fn automation_latches_rearms_and_respects_session_and_cooldown() {

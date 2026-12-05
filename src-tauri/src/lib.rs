@@ -170,7 +170,16 @@ fn start_cleanup(
         if state.installing_update.load(Ordering::SeqCst) {
             return Err("An update is being installed. OpenMemDuct will restart shortly.".into());
         }
-        cleanup.begin(&id)?;
+        if let Err(error) = cleanup.begin(&id) {
+            if automatic {
+                // A manual cleanup claimed the slot or the observation period
+                // started between the monitor's poll and admission: a routine
+                // scheduling collision, so rearm and retry later silently.
+                state.automation_rearm.store(true, Ordering::Relaxed);
+                return Ok(());
+            }
+            return Err(error);
+        }
         let _ = app.emit_to("main", "cleanup:state", &cleanup.state);
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -190,8 +199,13 @@ fn start_cleanup(
             cleanup.finish(report.clone());
             let _ = app.emit_to("main", "cleanup:state", &cleanup.state);
         };
-        if automatic && report.status == CleanupStatus::PermissionDenied {
-            // Denied before dispatch: no cleanup ran, so restore the trigger.
+        if automatic
+            && report.status == CleanupStatus::PermissionDenied
+            && report.results.is_empty()
+        {
+            // A pre-dispatch denial carries no per-region results, unlike a
+            // dispatched operation that failed for privilege reasons: no
+            // cleanup ran, so restore the trigger without a retry loop.
             state.automation_rearm.store(true, Ordering::Relaxed);
         }
         controls::notify(&app, &report);
