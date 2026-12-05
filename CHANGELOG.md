@@ -6,6 +6,7 @@
 - Apply saved warning and danger levels to the tray icon colors as well as its tooltip, including when thresholds change without a change in the displayed percentage.
 - Record keyboard shortcuts when Windows supplies a key name without a physical key code.
 - Stop `npm test` and `npm run lint` from picking up the git-ignored `validation/` release-candidate copies, which caused spurious test failures and an eslint crash.
+- Update the coordinated Tauri stack to 2.13.0 (npm `@tauri-apps/api` and CLI 2.13.0, Rust `tauri` 2.13.0, notification plugin 2.8.1, single-instance 2.5.5; the updater stays at 2.14.1) and ZIP to 9.9.0, still above the 9.0.5 packaging gate. Refresh dev toolchain dependencies (eslint, typescript-eslint, vite, vitest, plugin-react, jest-dom 8, `@types/*`), fix the cross-spawn critical advisory, and update cookie, url, rustix, and two yanked crates in the locked dependency graph; `npm audit` and `cargo audit` now report no vulnerabilities. TypeScript stays on 6.0.3 because typescript-eslint does not yet support the TS 7.0 API.
 
 ## 0.1.4 — 2026-10-30 (Asia/Manila)
 
