@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.1.6 — 2026-12-05 (Asia/Manila)
+## 0.1.6 — 2026-12-06 (Asia/Manila)
 
 Windows Authenticode publisher signing remains absent. Tauri updater signatures authenticate in-app updates separately and do not establish a verified Windows publisher identity.
 
