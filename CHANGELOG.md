@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.1.6 — 2026-12-06 (Asia/Manila)
+
+Windows Authenticode publisher signing remains absent. Tauri updater signatures authenticate in-app updates separately and do not establish a verified Windows publisher identity.
+
+- Run automatic cleanup through the administrator helper approved by a manual cleanup, without requiring the dashboard itself to run as administrator. Automation pauses while Preferences is open — rechecked at dispatch under the settings lock — and never prompts in the background: when the approved helper exits, it waits for a new manual approval. An attempt denied before dispatch or whose request failed before it was written to the helper is marked `request-not-sent` and rearms its trigger; a failed helper launch and an exchange that failed after the request was written keep the trigger consumed, since launching may keep failing and the cleanup may have run. Rearming restores both the threshold trigger and interval eligibility, never crosses attempts or superseded settings, and refusals at admission — the Preferences pause or a busy cleanup slot — retry later without consuming a trigger. Dispatch reads the saved cleanup regions at the moment it runs.
+- Apply saved warning and danger levels to the tray icon colors as well as its tooltip, including when thresholds change without a change in the displayed percentage.
+- Record keyboard shortcuts when Windows supplies a key name without a physical key code.
+- Stop `npm test` and `npm run lint` from picking up the git-ignored `validation/` release-candidate copies, which caused spurious test failures and an eslint crash.
+- Update the coordinated Tauri stack to 2.13.0 (npm `@tauri-apps/api` and CLI 2.13.0, Rust `tauri` 2.13.0, notification plugin 2.8.1, single-instance 2.5.5; the updater stays at 2.14.1) and ZIP to 9.9.0, still above the 9.0.5 packaging gate. Refresh dev toolchain dependencies (eslint, typescript-eslint, vite, vitest, plugin-react, jest-dom 8, jsdom 31, `@types/*`), fix the cross-spawn critical advisory, and update cookie, url, rustix, and two yanked crates in the locked dependency graph; `npm audit` and `cargo audit` now report no vulnerabilities. TypeScript stays on 6.0.3 because typescript-eslint does not yet support the TS 7.0 API.
+
+Cleanup follows the 0.1.5 support policy: native x64 Windows 11 clients from build 26200 onward, with the cleanup API checked at runtime; other builds remain in monitoring mode. In-app updates continue to require a Tauri updater signature and a matching signed version.
+
 ## 0.1.5 — 2026-11-20 (Asia/Manila)
 
 - Restore cleanup on Windows 11 26H2 (build 26300). On native x64 Windows clients, use build 26200 as a minimum and check for the Windows cleanup API at runtime.

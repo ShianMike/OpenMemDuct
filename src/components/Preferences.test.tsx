@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { Preferences } from "./Preferences";
 import { createDemoBackend } from "../dev/fixtures";
-import { defaultPreferences } from "../lib/types";
+import { cleanupOptions, defaultPreferences, type TrayAction } from "../lib/types";
 import { memoryLevel, preferencesError } from "../lib/preferences";
 import defaults from "../../tests/fixtures/preferences.json";
 
@@ -268,4 +268,146 @@ it("lets Escape cancel shortcut recording without changing the saved combination
       expect.objectContaining({ hotkeyEnabled: true, hotkey: "Ctrl+F1" }),
     ),
   );
+});
+
+it.each(
+  (["singleClickAction", "middleClickAction"] as const).flatMap((key) =>
+    (["toggleWindow", "cleanMemory", "none"] as TrayAction[]).map((action) => ({
+      key,
+      action,
+      label: key === "singleClickAction" ? "Tray Click" : "Tray Scroll-Wheel Click",
+    })),
+  ),
+)("persists $key=$action independently", async ({ key, action, label }) => {
+  const original = {
+    ...defaultPreferences,
+    [key]: action === "none" ? "toggleWindow" as const : "none" as const,
+  };
+  const { backend, onSaved } = await setup(original);
+  fireEvent.change(screen.getByRole("combobox", { name: label }), {
+    target: { value: action },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const expected = { ...original, [key]: action };
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expected));
+  expect((await backend.bootstrap()).preferences).toEqual(expected);
+});
+
+it.each(cleanupOptions)("saves the $label region selection", async ({ id, label }) => {
+  const { backend, onSaved } = await setup();
+  fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: label }));
+  const regions = defaultPreferences.cleanupRegions.includes(id)
+    ? defaultPreferences.cleanupRegions.filter((region) => region !== id)
+    : [...defaultPreferences.cleanupRegions, id];
+  expect(screen.getByText(`${regions.length} selected`)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith({
+    ...defaultPreferences,
+    cleanupRegions: regions,
+  }));
+  expect((await backend.bootstrap()).preferences.cleanupRegions).toEqual(regions);
+});
+
+it("preserves the sound choice when result notifications are disabled and reenabled", async () => {
+  const { backend, onSaved } = await setup();
+  const sound = screen.getByRole("switch", { name: "Notification Sound" });
+  const results = screen.getByRole("switch", { name: "Show Cleanup Results" });
+  fireEvent.click(sound);
+  fireEvent.click(results);
+  expect(sound).toBeDisabled();
+  expect(sound).not.toBeChecked();
+  fireEvent.click(results);
+  expect(sound).toBeEnabled();
+  expect(sound).not.toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith({
+    ...defaultPreferences,
+    notificationSound: false,
+  }));
+  expect((await backend.bootstrap()).preferences.notificationSound).toBe(false);
+});
+
+it("saves threshold, interval, region and shortcut changes together across tabs", async () => {
+  const { backend, onSaved } = await setup();
+  fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Clean When Above" }));
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Cleanup Threshold" }), {
+    target: { value: "78" },
+  });
+  fireEvent.click(screen.getByRole("switch", { name: "Clean Every" }));
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Cleanup Interval" }), {
+    target: { value: "120" },
+  });
+  fireEvent.click(screen.getByRole("checkbox", { name: "Working Set" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Enable Cleanup Shortcut" }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Cleanup Shortcut" }), {
+    key: "F8", code: "F8", ctrlKey: true, altKey: true,
+  });
+  fireEvent.click(screen.getByRole("tab", { name: "General" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  const expected = {
+    ...defaultPreferences,
+    autoThresholdEnabled: true,
+    autoThresholdPercent: 78,
+    autoIntervalEnabled: true,
+    autoIntervalMinutes: 120,
+    cleanupRegions: defaultPreferences.cleanupRegions.filter((region) => region !== "workingSet"),
+    hotkeyEnabled: true,
+    hotkey: "Ctrl+Alt+F8",
+  };
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expected));
+  expect((await backend.bootstrap()).preferences).toEqual(expected);
+});
+
+it("shows how an unelevated app enables automation through the approved helper session", async () => {
+  await setup({ ...defaultPreferences, autoIntervalEnabled: true });
+  fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
+  expect(screen.getByText(
+    "Automatic cleanup uses the administrator session approved by your first manual cleanup.",
+  )).toBeVisible();
+  expect(screen.queryByText(/Paused/)).not.toBeInTheDocument();
+});
+
+it("rejects automatic cleanup without regions and focuses the correct page", async () => {
+  const { save } = await setup({ ...defaultPreferences, cleanupRegions: [] });
+  fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Clean Every" }));
+  fireEvent.click(screen.getByRole("tab", { name: "General" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Select at least one cleanup region");
+  expect(screen.getByRole("tab", { name: "Memory" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByRole("checkbox", { name: "Working Set" })).toHaveFocus();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each([
+  { key: "F8", code: "", ctrlKey: true, altKey: true, expected: "Ctrl+Alt+F8" },
+  { key: "j", code: "", ctrlKey: true, shiftKey: true, expected: "Ctrl+Shift+J" },
+  { key: "1", code: "Unidentified", altKey: true, expected: "Alt+1" },
+])("records $expected when the keyboard has no standard physical code", async ({ expected, ...event }) => {
+  const { onSaved } = await setup();
+  fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Enable Cleanup Shortcut" }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Cleanup Shortcut" }), event);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(onSaved).toHaveBeenCalledWith({
+    ...defaultPreferences,
+    hotkeyEnabled: true,
+    hotkey: expected,
+  }));
+});
+
+it("does not record a numpad key as a different global shortcut", async () => {
+  await setup();
+  fireEvent.click(screen.getByRole("tab", { name: "Memory" }));
+  fireEvent.click(screen.getByRole("switch", { name: "Enable Cleanup Shortcut" }));
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Cleanup Shortcut" }), {
+    key: "1", code: "Numpad1", ctrlKey: true,
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent("Use Ctrl, Alt, or Windows");
+  fireEvent.keyDown(screen.getByRole("textbox", { name: "Cleanup Shortcut" }), {
+    key: "Escape",
+  });
+  expect(screen.getByRole("textbox", { name: "Cleanup Shortcut" })).toHaveValue("Ctrl + F1");
 });

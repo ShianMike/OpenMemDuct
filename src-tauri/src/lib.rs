@@ -30,6 +30,8 @@ struct AppState {
     preferences: Mutex<Preferences>,
     settings_update: Mutex<()>,
     preferences_open: AtomicBool,
+    /// An admitted automatic attempt never dispatched; rearm its trigger.
+    automation_rearm: AtomicBool,
     settings_error: Mutex<Option<String>>,
     settings_path: PathBuf,
     cleanup: Mutex<cleanup::CleanupCoordinator>,
@@ -138,13 +140,14 @@ async fn request_cleanup(
     regions: Vec<CleanupAction>,
     id: String,
 ) -> Result<(), String> {
-    start_cleanup(app, regions, id)
+    start_cleanup(app, regions, id, false)
 }
 
 fn start_cleanup(
     app: tauri::AppHandle,
     regions: Vec<CleanupAction>,
     id: String,
+    automatic: bool,
 ) -> Result<(), String> {
     if let Some(reason) = cleanup::capabilities().reason {
         return Err(reason);
@@ -152,17 +155,37 @@ fn start_cleanup(
     cleanup::validate_regions(&regions, false)?;
     {
         let state = app.state::<AppState>();
+        // Hold the settings lock through admission so Preferences cannot open
+        // between the pause recheck and claiming the cleanup slot.
+        let _pause = if automatic {
+            Some(state.settings_update.lock().map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        if automatic && state.preferences_open.load(Ordering::Relaxed) {
+            state.automation_rearm.store(true, Ordering::Relaxed);
+            return Ok(());
+        }
         let mut cleanup = state.cleanup.lock().map_err(|e| e.to_string())?;
         if state.installing_update.load(Ordering::SeqCst) {
             return Err("An update is being installed. OpenMemDuct will restart shortly.".into());
         }
-        cleanup.begin(&id)?;
+        if let Err(error) = cleanup.begin(&id) {
+            if automatic {
+                // A manual cleanup claimed the slot or the observation period
+                // started between the monitor's poll and admission: a routine
+                // scheduling collision, so rearm and retry later silently.
+                state.automation_rearm.store(true, Ordering::Relaxed);
+                return Ok(());
+            }
+            return Err(error);
+        }
         let _ = app.emit_to("main", "cleanup:state", &cleanup.state);
     }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let report = match state.helper_session.lock() {
-            Ok(mut session) => session.request(&id, &regions, false, |report| {
+            Ok(mut session) => session.request(&id, &regions, false, !automatic, |report| {
                 if let Ok(mut cleanup) = state.cleanup.lock() {
                     cleanup.state.reports.insert(0, report);
                     cleanup.state.reports.truncate(20);
@@ -171,6 +194,16 @@ fn start_cleanup(
             }),
             Err(e) => cleanup::empty_report(&id, &regions, CleanupStatus::Failed, e.to_string()),
         };
+        let never_dispatched = automatic
+            && report.results.is_empty()
+            && report.error_code.as_deref() == Some(elevation::REQUEST_NOT_SENT);
+        if never_dispatched {
+            // Publish the retry signal while the cleanup slot is still held,
+            // before finish releases it: a newer attempt admitted after the
+            // slot frees cannot be rearmed by this attempt's stale signal,
+            // and the monitor consumes the flag before admitting anything.
+            state.automation_rearm.store(true, Ordering::Relaxed);
+        }
         if let Ok(mut cleanup) = state.cleanup.lock() {
             cleanup.state.reports.retain(|r| r.id != report.id);
             cleanup.finish(report.clone());
@@ -212,7 +245,7 @@ fn trigger_action(app: &tauri::AppHandle, action: TrayAction) {
             regions.and_then(|regions| {
                 windows::core::GUID::new()
                     .map_err(|e| e.to_string())
-                    .and_then(|id| start_cleanup(app.clone(), regions, format!("{id:?}")))
+                    .and_then(|id| start_cleanup(app.clone(), regions, format!("{id:?}"), false))
             })
         }
     };
@@ -376,7 +409,11 @@ pub fn run() {
             #[cfg(windows)]
             let first_usage = physical_usage(&first);
             #[cfg(windows)]
-            let first_icon = tray_icon::icon(first_usage.map(|p| p.round() as u8))?;
+            let first_level = first_usage
+                .map(|usage| controls::memory_level(usage, &preferences))
+                .unwrap_or(controls::MemoryLevel::Normal);
+            #[cfg(windows)]
+            let first_icon = tray_icon::icon(first_usage.map(|p| p.round() as u8), first_level)?;
             #[cfg(not(windows))]
             let first_icon = app.default_window_icon().ok_or("App icon missing")?.clone();
             app.manage(AppState {
@@ -384,6 +421,7 @@ pub fn run() {
                 preferences: Mutex::new(preferences),
                 settings_update: Mutex::new(()),
                 preferences_open: AtomicBool::new(false),
+                automation_rearm: AtomicBool::new(false),
                 settings_error: Mutex::new(settings_error),
                 settings_path: path,
                 cleanup: Mutex::new(cleanup::CleanupCoordinator::default()),
@@ -464,12 +502,12 @@ pub fn run() {
             std::thread::spawn(move || {
                 let mut last_tooltip = String::new();
                 #[cfg(windows)]
-                let mut last_percentage = first_usage.map(|p| p.round() as u8);
+                let mut last_icon = (first_usage.map(|p| p.round() as u8), first_level);
                 let mut automation = controls::AutoCleaner::default();
                 let mut updates = updater::Schedule::default();
-                let automatic_allowed = controls::is_elevated()
-                    && cleanup::capabilities().cleanup_supported
-                    && !validation_mode();
+                let elevated = controls::is_elevated();
+                let automatic_supported =
+                    cleanup::capabilities().cleanup_supported && !validation_mode();
                 loop {
                     let state = handle.state::<AppState>();
                     if state.stopped.load(Ordering::Relaxed) {
@@ -496,15 +534,18 @@ pub fn run() {
                         "OpenMemDuct"
                     };
                     let usage = physical_usage(&snapshot);
+                    let level = usage
+                        .map(|usage| controls::memory_level(usage, &preferences))
+                        .unwrap_or(controls::MemoryLevel::Normal);
                     #[cfg(windows)]
                     {
                         let percentage = usage.map(|p| p.round() as u8);
-                        if percentage != last_percentage {
+                        if (percentage, level) != last_icon {
                             if let Some(tray) = handle.tray_by_id("memory") {
-                                match tray_icon::icon(percentage).and_then(|image| {
+                                match tray_icon::icon(percentage, level).and_then(|image| {
                                     tray.set_icon(Some(image)).map_err(|e| e.to_string())
                                 }) {
-                                    Ok(()) => last_percentage = percentage,
+                                    Ok(()) => last_icon = (percentage, level),
                                     Err(error) => {
                                         eprintln!("Could not update tray percentage: {error}")
                                     }
@@ -517,13 +558,7 @@ pub fn run() {
                             "{prefix} · {}% · {:.1} GiB available · {}",
                             usage.round() as u8,
                             m.physical_available as f64 / 1073741824.0,
-                            if usage >= preferences.danger_percent as f64 {
-                                "Danger"
-                            } else if usage >= preferences.warning_percent as f64 {
-                                "Warning"
-                            } else {
-                                "Normal"
-                            }
+                            level.label()
                         )
                     } else {
                         format!("{prefix} · memory readings unavailable")
@@ -547,13 +582,34 @@ pub fn run() {
                         .lock()
                         .map(|c| !c.state.busy && c.state.cooldown_until_ms <= now_ms())
                         .unwrap_or(false);
+                    if state.automation_rearm.swap(false, Ordering::Relaxed) {
+                        automation.rearm();
+                    }
                     if automation.due(
                         &preferences,
                         usage,
                         snapshot.elapsed_ms,
-                        automatic_allowed && available,
+                        automatic_supported
+                            && available
+                            && !state.preferences_open.load(Ordering::Relaxed)
+                            && (elevated
+                                || state.helper_session.try_lock().is_ok_and(|s| s.is_ready())),
                     ) {
-                        trigger_action(&handle, TrayAction::CleanMemory);
+                        // Read the saved regions at dispatch, like the tray path,
+                        // so a save landing after the monitor's poll is applied.
+                        let regions = state
+                            .preferences
+                            .lock()
+                            .map(|p| p.cleanup_regions.clone())
+                            .unwrap_or_default();
+                        let result = windows::core::GUID::new()
+                            .map_err(|e| e.to_string())
+                            .and_then(|id| {
+                                start_cleanup(handle.clone(), regions, format!("{id:?}"), true)
+                            });
+                        if let Err(error) = result {
+                            report_control_error(&handle, error);
+                        }
                     }
                     if !cfg!(debug_assertions)
                         && updates.due(preferences.auto_update_enabled, std::time::Instant::now())

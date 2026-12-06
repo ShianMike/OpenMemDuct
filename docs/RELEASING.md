@@ -12,6 +12,7 @@ Confirm npm, Cargo, their lockfiles, and Tauri all use the release version befor
 - License: MIT; distributed dependencies retain their own licenses.
 - Installer target: NSIS setup EXE.
 - Packaging uses the per-user NSIS bundle configured in `src-tauri/tauri.conf.json`.
+- Version 0.1.6 makes automatic cleanup run through the administrator helper approved by the first manual cleanup, applies the saved warning and danger levels to the tray icon colors, records shortcuts when Windows supplies a key name without a physical key code, and updates the coordinated Tauri stack to 2.13.0 (npm and Rust) with ZIP 9.9.0, as linked in the [changelog](../CHANGELOG.md).
 - Source checks and Package reject ZIP versions below 9.0.5 and prerelease versions in the Windows dependency graph. In-app updates continue to require a Tauri updater signature and a matching signed version.
 
 The manual, main-only Package workflow runs the source checks, builds the Windows x64 installer and its updater signature, and uploads exactly four files as one workflow artifact:

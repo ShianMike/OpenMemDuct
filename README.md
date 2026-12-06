@@ -4,7 +4,7 @@ OpenMemDuct is a Windows memory monitor and cleanup app built with **React, Taur
 
 Designed for a lightweight tray workflow, it pairs clear memory graphs with a live physical-memory percentage and configurable cleanup operations.
 
-[Download 0.1.5 for Windows](https://github.com/ShianMike/OpenMemDuct/releases/download/v0.1.5/OpenMemDuct_0.1.5_x64-setup.exe) · [Report an Issue](https://github.com/ShianMike/OpenMemDuct/issues)
+[Download 0.1.6 for Windows](https://github.com/ShianMike/OpenMemDuct/releases/download/v0.1.6/OpenMemDuct_0.1.6_x64-setup.exe) · [Report an Issue](https://github.com/ShianMike/OpenMemDuct/issues)
 
 **Unsigned Windows installer:** The installer and app binaries have no Windows Authenticode publisher signature. Tauri updater signatures authenticate in-app updates separately. Windows may show **Unknown publisher** or a **SmartScreen** warning. Review the release details and checksum below before deciding whether to run it; keep Windows protections enabled.
 
@@ -36,7 +36,7 @@ Cleanup requires **Windows 11 x64 build 26200 or newer** on a native x64 PC. Ope
 
 ## Getting Started
 
-Download the [0.1.5 Windows x64 setup EXE](https://github.com/ShianMike/OpenMemDuct/releases/download/v0.1.5/OpenMemDuct_0.1.5_x64-setup.exe), run the installer, and open OpenMemDuct.
+Download the [0.1.6 Windows x64 setup EXE](https://github.com/ShianMike/OpenMemDuct/releases/download/v0.1.6/OpenMemDuct_0.1.6_x64-setup.exe), run the installer, and open OpenMemDuct.
 
 1. Open **Preferences → Memory** and choose the regions to clean.
 2. Select **Clean Memory**. Results appear on each graph; select a result label for details.
@@ -52,7 +52,7 @@ Choose **Light**, **Dark**, or **System** under **Preferences → General → Ap
 
 To opt in to automatic updates, enable **Preferences → General → Install updates automatically**. OpenMemDuct checks GitHub Releases at startup and every six hours while enabled. Closing the dashboard keeps the cleanup approval session active; quitting OpenMemDuct ends it.
 
-Automatic cleanup and the global shortcut are off by default. Automatic cleanup runs only in an existing administrator session on a supported Windows build.
+Automatic cleanup and the global shortcut are off by default. On a supported Windows build, automatic cleanup uses the administrator helper approved by your first manual cleanup, or an app already running as administrator. It pauses while Preferences is open and waits for a new manual approval if the helper exits. The tray icon and tooltip follow the warning and danger levels saved in Preferences.
 
 Cleanup results report observed memory changes. Trimming caches can increase subsequent disk activity, and performance depends on the workload.
 
@@ -71,20 +71,20 @@ See [Contributing](CONTRIBUTING.md) for checks and project structure.
 
 ## Release Status
 
-Version **0.1.5** restores access to memory cleanup on Windows 11 26H2 (build 26300) and allows later x64 client builds when the cleanup API is available. It also updates the project's dependencies, including the development tools that use the patched minimatch release.
+Version **0.1.6**, dated **2026-12-06** (Asia/Manila), targets Windows 11 x64 with the 0.1.6 cleanup support policy: native x64 clients from build 26200 onward, with the cleanup API checked at runtime. Automatic cleanup now runs through the administrator helper approved by your first manual cleanup, the tray icon follows the saved warning and danger level colors as well as its tooltip, and shortcut recording accepts keys that report no physical key code. The coordinated Tauri stack moves to 2.13.0 with ZIP 9.9.0 — still above the 9.0.5 packaging gate — dev toolchain dependencies are refreshed, and `npm audit` and `cargo audit` report no vulnerabilities. In-app updates continue to require a Tauri updater signature and a matching signed version.
 
-See the [v0.1.5 release notes](https://github.com/ShianMike/OpenMemDuct/releases/tag/v0.1.5) for published assets, the exact source commit, Windows Checks and Package CI results, installer checksum, and runtime validation coverage.
+See the [v0.1.6 release notes](https://github.com/ShianMike/OpenMemDuct/releases/tag/v0.1.6) for published assets, the exact source commit, Windows Checks and Package CI results, installer checksum, and runtime validation coverage.
 
-The release artifact set is `OpenMemDuct_0.1.5_x64-setup.exe`, `OpenMemDuct_0.1.5_x64-setup.exe.sig`, `latest.json`, and `SHA256SUMS`. The checksum file covers the installer, signature, and manifest.
+The release artifact set is `OpenMemDuct_0.1.6_x64-setup.exe`, `OpenMemDuct_0.1.6_x64-setup.exe.sig`, `latest.json`, and `SHA256SUMS`. The checksum file covers the installer, signature, and manifest.
 
-Download the installer and [SHA256SUMS](https://github.com/ShianMike/OpenMemDuct/releases/download/v0.1.5/SHA256SUMS) from the same release into one folder, open PowerShell there, and run:
+Download the installer and [SHA256SUMS](https://github.com/ShianMike/OpenMemDuct/releases/download/v0.1.6/SHA256SUMS) from the same release into one folder, open PowerShell there, and run:
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenMemDuct_0.1.5_x64-setup.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\OpenMemDuct_0.1.6_x64-setup.exe
 Get-Content -LiteralPath .\SHA256SUMS
 ```
 
-Compare the reported hash with the entry for `OpenMemDuct_0.1.5_x64-setup.exe` in `SHA256SUMS` (letter case does not matter). If they differ, do not run the installer. A match confirms the downloaded bytes match the published checksum; it is not a trusted publisher signature or a safety guarantee.
+Compare the reported hash with the entry for `OpenMemDuct_0.1.6_x64-setup.exe` in `SHA256SUMS` (letter case does not matter). If they differ, do not run the installer. A match confirms the downloaded bytes match the published checksum; it is not a trusted publisher signature or a safety guarantee.
 
 The original 0.1.0 installer has no in-app updater, and its immutable release has no updater signature or manifest. Version 0.1.1 introduced optional automatic updates. Users of the original 0.1.0 installer need one manual upgrade to 0.1.1 or a later release to gain the updater. Live updates require the installer, matching `.exe.sig`, and `latest.json` to be published together; the 0.1.0 release remains unchanged. The Tauri updater signature authenticates updates to the app; it is separate from paid Windows Authenticode signing, so the installer and app binaries still have no verified Windows publisher identity.
 

@@ -4,6 +4,33 @@ use tauri::Manager;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Modifiers, Shortcut};
 use tauri_plugin_notification::NotificationExt;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MemoryLevel {
+    Normal,
+    Warning,
+    Danger,
+}
+
+impl MemoryLevel {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "Normal",
+            Self::Warning => "Warning",
+            Self::Danger => "Danger",
+        }
+    }
+}
+
+pub fn memory_level(usage: f64, preferences: &Preferences) -> MemoryLevel {
+    if usage >= preferences.danger_percent as f64 {
+        MemoryLevel::Danger
+    } else if usage >= preferences.warning_percent as f64 {
+        MemoryLevel::Warning
+    } else {
+        MemoryLevel::Normal
+    }
+}
+
 pub fn shortcut_matches(p: &Preferences, shortcut: &Shortcut, editing: bool) -> bool {
     !editing && p.hotkey_enabled && parse_shortcut(&p.hotkey).is_ok_and(|key| key == *shortcut)
 }
@@ -173,6 +200,8 @@ fn notification_body(report: &CleanupReport) -> String {
 pub struct AutoCleaner {
     configuration: Option<(bool, u8, bool, u16)>,
     interval_started: u64,
+    /// Interval clock before the last admitted attempt, restored on rearm.
+    admitted_interval: Option<u64>,
     threshold_latched: bool,
 }
 impl AutoCleaner {
@@ -187,6 +216,8 @@ impl AutoCleaner {
             self.configuration = Some(key);
             self.interval_started = now;
             self.threshold_latched = false;
+            // A rearm must not restore a clock from a superseded configuration.
+            self.admitted_interval = None;
         }
         if usage.is_some_and(|v| v <= p.auto_threshold_percent.saturating_sub(5) as f64) {
             self.threshold_latched = false;
@@ -200,6 +231,7 @@ impl AutoCleaner {
         let interval = p.auto_interval_enabled
             && now.saturating_sub(self.interval_started) >= p.auto_interval_minutes as u64 * 60_000;
         if threshold || interval {
+            self.admitted_interval = Some(self.interval_started);
             self.threshold_latched = true;
             self.interval_started = now;
             true
@@ -207,11 +239,36 @@ impl AutoCleaner {
             false
         }
     }
+
+    /// Restore a trigger whose admitted attempt never dispatched, such as an
+    /// automatic run denied before it reached the helper session: the threshold
+    /// latch clears and the interval clock returns to its pre-admission value.
+    pub fn rearm(&mut self) {
+        self.threshold_latched = false;
+        if let Some(started) = self.admitted_interval.take() {
+            self.interval_started = started;
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tray_levels_follow_saved_thresholds_at_exact_boundaries() {
+        let mut p = Preferences::default();
+        assert_eq!(memory_level(69.99, &p), MemoryLevel::Normal);
+        assert_eq!(memory_level(70.0, &p), MemoryLevel::Warning);
+        assert_eq!(memory_level(89.99, &p), MemoryLevel::Warning);
+        assert_eq!(memory_level(90.0, &p), MemoryLevel::Danger);
+        p.warning_percent = 50;
+        p.danger_percent = 60;
+        assert_eq!(memory_level(60.0, &p), MemoryLevel::Danger);
+        p.danger_percent = 80;
+        assert_eq!(memory_level(60.0, &p), MemoryLevel::Warning);
+        p.warning_percent = 65;
+        assert_eq!(memory_level(60.0, &p), MemoryLevel::Normal);
+    }
     #[test]
     fn shortcut_needs_an_explicit_modifier() {
         let p = Preferences {
@@ -230,6 +287,55 @@ mod tests {
             "{:?}",
             windows::core::GUID::new().unwrap()
         )));
+    }
+    #[test]
+    fn rearm_restores_a_threshold_trigger_consumed_by_a_denied_attempt() {
+        let p = Preferences {
+            auto_threshold_enabled: true,
+            ..Default::default()
+        };
+        let mut timer = AutoCleaner::default();
+        assert!(timer.due(&p, Some(90.0), 0, true));
+        assert!(!timer.due(&p, Some(90.0), 1000, true));
+        timer.rearm();
+        assert!(timer.due(&p, Some(90.0), 2000, true));
+        assert!(!timer.due(&p, Some(90.0), 3000, true));
+    }
+    #[test]
+    fn rearm_restores_interval_eligibility_for_a_never_dispatched_attempt() {
+        let p = Preferences {
+            auto_interval_enabled: true,
+            auto_interval_minutes: 90,
+            ..Default::default()
+        };
+        let mut timer = AutoCleaner::default();
+        assert!(!timer.due(&p, Some(50.0), 0, true));
+        assert!(timer.due(&p, Some(50.0), 5_400_000, true));
+        assert!(!timer.due(&p, Some(50.0), 5_400_001, true));
+        // The admitted attempt never dispatched: rearm restores eligibility.
+        timer.rearm();
+        assert!(timer.due(&p, Some(50.0), 5_400_002, true));
+        // A dispatched attempt keeps its interval consumed for a full period.
+        assert!(!timer.due(&p, Some(50.0), 10_800_001, true));
+        assert!(timer.due(&p, Some(50.0), 10_800_002, true));
+    }
+    #[test]
+    fn rearm_does_not_restore_a_clock_from_a_superseded_configuration() {
+        let mut p = Preferences {
+            auto_interval_enabled: true,
+            auto_interval_minutes: 90,
+            ..Default::default()
+        };
+        let mut timer = AutoCleaner::default();
+        assert!(!timer.due(&p, Some(50.0), 0, true));
+        assert!(timer.due(&p, Some(50.0), 5_400_000, true));
+        p.auto_interval_minutes = 60;
+        assert!(!timer.due(&p, Some(50.0), 5_400_001, true));
+        // The denied attempt belonged to the old configuration: its clock is
+        // gone, and the new interval measures from the settings change.
+        timer.rearm();
+        assert!(!timer.due(&p, Some(50.0), 5_400_002, true));
+        assert!(timer.due(&p, Some(50.0), 9_000_001, true));
     }
     #[test]
     fn automation_latches_rearms_and_respects_session_and_cooldown() {

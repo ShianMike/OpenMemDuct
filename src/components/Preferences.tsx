@@ -439,7 +439,7 @@ export function Preferences({
                   <p className="preference-note">
                     {!capabilities.cleanupSupported
                       ? capabilities.reason
-                      : "Paused. OpenMemDuct needs an administrator session for automatic cleanup."}
+                      : "Automatic cleanup uses the administrator session approved by your first manual cleanup."}
                   </p>
                 )}
             </section>
@@ -525,7 +525,9 @@ export function Preferences({
                           setRecording(true);
                           return;
                         }
-                        const key = e.code.replace(/^Key|^Digit/, "");
+                        const key = !e.code || e.code === "Unidentified"
+                          ? e.key.toUpperCase()
+                          : e.code.replace(/^Key|^Digit/, "");
                         if (
                           !(e.ctrlKey || e.altKey || e.metaKey) ||
                           !/^(?:[A-Z0-9]|F(?:[1-9]|1\d|2[0-4]))$/.test(key)
